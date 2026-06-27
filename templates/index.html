@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<!--
+  templates/index.html
+  ====================
+  Flask uses the Jinja2 templating engine.
+  Jinja2 lets us embed Python-like expressions inside HTML:
+    {{ variable }}        → outputs a value
+    {% for x in list %}  → loop
+    {% if condition %}   → conditional
+  Flask's render_template() fills these in before sending the page.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Climate Temperature Tracker</title>
+
+  <!--
+    Chart.js — a JavaScript library for drawing charts.
+    We load it from a CDN (Content Delivery Network) so we don't
+    need to download and host the file ourselves.
+  -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+
+  <style>
+    /* ── Reset & base ─────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --sky:    #0ea5e9;   /* primary accent — sky blue */
+      --ink:    #0f172a;   /* near-black for text */
+      --mist:   #f0f9ff;   /* very light blue background */
+      --card:   #ffffff;
+      --border: #e2e8f0;
+      --danger: #f43f5e;
+      --radius: 12px;
+      --shadow: 0 2px 16px rgba(14,165,233,.10);
+    }
+
+    body {
+      font-family: "Inter", system-ui, sans-serif;
+      background: var(--mist);
+      color: var(--ink);
+      min-height: 100vh;
+      padding: 2rem 1rem;
+    }
+
+    /* ── Layout wrapper ───────────────────────────────────────── */
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 2rem;
+    }
+
+    /* ── Header ───────────────────────────────────────────────── */
+    header {
+      text-align: center;
+    }
+    header h1 {
+      font-size: clamp(1.6rem, 4vw, 2.4rem);
+      font-weight: 800;
+      letter-spacing: -.03em;
+      color: var(--sky);
+    }
+    header p {
+      color: #64748b;
+      margin-top: .4rem;
+      font-size: .95rem;
+    }
+
+    /* ── Card ─────────────────────────────────────────────────── */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.6rem;
+      box-shadow: var(--shadow);
+    }
+    .card h2 {
+      font-size: 1.1rem;
+      font-weight: 700;
+      margin-bottom: 1.2rem;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: .5rem;
+    }
+
+    /* ── Form ─────────────────────────────────────────────────── */
+    /*
+      This form submits to /add using POST.
+      action="/add"  → the URL Flask will receive the request on
+      method="post"  → HTTP method (GET would expose data in the URL)
+    */
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 1rem;
+    }
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: .4rem;
+    }
+    label {
+      font-size: .8rem;
+      font-weight: 600;
+      color: #475569;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+    }
+    input {
+      border: 1.5px solid var(--border);
+      border-radius: 8px;
+      padding: .55rem .8rem;
+      font-size: .95rem;
+      color: var(--ink);
+      transition: border-color .15s;
+      outline: none;
+      width: 100%;
+    }
+    input:focus { border-color: var(--sky); }
+
+    button[type="submit"] {
+      margin-top: 1.2rem;
+      background: var(--sky);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: .65rem 1.6rem;
+      font-size: .95rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: opacity .15s;
+      align-self: flex-start;
+    }
+    button[type="submit"]:hover { opacity: .85; }
+
+    /* ── Chart ─────────────────────────────────────────────────── */
+    .chart-wrapper {
+      position: relative;
+      height: 320px;   /* Chart.js needs a fixed height on the parent */
+    }
+
+    /* ── Readings table ───────────────────────────────────────── */
+    .table-scroll { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: .9rem;
+    }
+    th {
+      text-align: left;
+      padding: .55rem .8rem;
+      font-size: .75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      color: #64748b;
+      border-bottom: 2px solid var(--border);
+    }
+    td {
+      padding: .6rem .8rem;
+      border-bottom: 1px solid var(--border);
+    }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: #f8fafc; }
+
+    .temp-badge {
+      display: inline-block;
+      background: var(--mist);
+      color: var(--sky);
+      font-weight: 700;
+      border-radius: 6px;
+      padding: .1rem .5rem;
+      font-size: .85rem;
+    }
+
+    /* ── Empty state ──────────────────────────────────────────── */
+    .empty {
+      text-align: center;
+      color: #94a3b8;
+      padding: 2rem 0;
+      font-size: .95rem;
+    }
+  </style>
+</head>
+
+<body>
+<div class="container">
+
+  <!-- ── Header ──────────────────────────────────────────────── -->
+  <header>
+    <h1>🌡 Climate Temperature Tracker</h1>
+    <p>Log and visualise city temperatures over time.</p>
+  </header>
+
+  <!-- ── Add Reading Form ─────────────────────────────────────
+       action="/add"  → POST request goes to the /add route in app.py
+       method="post"  → use HTTP POST (not GET) to send form data
+  ──────────────────────────────────────────────────────────── -->
+  <div class="card">
+    <h2>➕ Add a Reading</h2>
+    <form action="/add" method="post">
+
+      <div class="form-grid">
+
+        <!-- name="city" matches request.form.get("city") in app.py -->
+        <div class="form-group">
+          <label for="city">City</label>
+          <input
+            type="text"
+            id="city"
+            name="city"
+            placeholder="e.g. Accra"
+            required
+          />
+        </div>
+
+        <!-- name="temperature" → float in Python -->
+        <div class="form-group">
+          <label for="temperature">Temperature (°C)</label>
+          <input
+            type="number"
+            id="temperature"
+            name="temperature"
+            step="0.1"
+            placeholder="e.g. 29.5"
+            required
+          />
+        </div>
+
+        <!-- name="date" → stored as TEXT "YYYY-MM-DD" in SQLite -->
+        <div class="form-group">
+          <label for="date">Date</label>
+          <input
+            type="date"
+            id="date"
+            name="date"
+            required
+          />
+        </div>
+
+      </div><!-- /.form-grid -->
+
+      <button type="submit">Save Reading</button>
+
+    </form>
+  </div><!-- /.card -->
+
+  <!-- ── Line Chart ───────────────────────────────────────────
+       Chart.js draws onto a <canvas> element.
+       The actual chart is created in the <script> block below.
+  ──────────────────────────────────────────────────────────── -->
+  <div class="card">
+    <h2>📈 Temperature Over Time</h2>
+    <div class="chart-wrapper">
+      <canvas id="tempChart"></canvas>
+    </div>
+  </div>
+
+  <!-- ── Readings Table ───────────────────────────────────────
+       Jinja2 loop: {% for r in readings %} iterates over the
+       list of Row objects passed from render_template() in app.py.
+       r["city"], r["temperature"], r["date"] access column values.
+  ──────────────────────────────────────────────────────────── -->
+  <div class="card">
+    <h2>📋 All Readings</h2>
+
+    {% if readings %}
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>City</th>
+              <th>Temperature</th>
+              <th>Date</th>
+            </tr>
+          </thead>
+          <tbody>
+            <!--
+              loop.index is a Jinja2 built-in — it gives the current
+              iteration number starting from 1.
+            -->
+            {% for r in readings | reverse %}
+            <tr>
+              <td style="color:#94a3b8">{{ loop.index }}</td>
+              <td><strong>{{ r["city"] }}</strong></td>
+              <td><span class="temp-badge">{{ r["temperature"] }} °C</span></td>
+              <td>{{ r["date"] }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <!-- Jinja2 else block: shown when readings list is empty -->
+      <p class="empty">No readings yet — add one above!</p>
+    {% endif %}
+
+  </div><!-- /.card -->
+
+</div><!-- /.container -->
+
+<!-- ── Chart.js Script ──────────────────────────────────────────
+  Flask passes chart_labels and chart_datasets as JSON strings.
+  Jinja2's {{ }} outputs them directly into the JS code.
+  The | safe filter tells Jinja2 NOT to escape < > & characters,
+  which is important for valid JSON.
+──────────────────────────────────────────────────────────────── -->
+<script>
+  // Parse the JSON strings that Flask embedded in this page.
+  // chart_labels → array of date strings for the x-axis
+  // chart_datasets → array of dataset objects, one per city
+  const labels   = { chart_labels   , safe };
+  const datasets = { chart_datasets , safe };
+
+  // Get a reference to the <canvas> element by its id
+  const ctx = document.getElementById("tempChart");
+
+  // new Chart() initialises Chart.js on the canvas.
+  new Chart(ctx, {
+    type: "line",   // line chart — other options: bar, pie, radar …
+
+    data: {
+      labels: labels,       // x-axis tick labels (dates)
+      datasets: datasets,   // one line per city
+    },
+
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,   // respect our .chart-wrapper height
+
+      interaction: {
+        // "index" mode shows a tooltip for ALL datasets at the hovered x point
+        mode: "index",
+        intersect: false,
+      },
+
+      plugins: {
+        legend: {
+          position: "top",
+          labels: { usePointStyle: true, padding: 20 },
+        },
+        tooltip: {
+          callbacks: {
+            // Append "°C" to every tooltip value
+            label: ctx => ` ${ctx.dataset.label}: ${ctx.parsed.y} °C`,
+          },
+        },
+      },
+
+      scales: {
+        x: {
+          grid: { color: "#f1f5f9" },
+          title: {
+            display: true,
+            text: "Date",
+            color: "#64748b",
+          },
+        },
+        y: {
+          grid: { color: "#f1f5f9" },
+          title: {
+            display: true,
+            text: "Temperature (°C)",
+            color: "#64748b",
+          },
+        },
+      },
+    },
+  });
+
+  // Pre-fill today's date in the date input for convenience
+  document.getElementById("date").valueAsDate = new Date();
+</script>
+
+</body>
+</html>
